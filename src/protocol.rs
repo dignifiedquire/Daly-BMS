@@ -786,6 +786,182 @@ impl CellBalanceState {
     }
 }
 
+/// Rated (design) capacity and nominal cell voltage (command `0x50`).
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct RatedCapacity {
+    /// Rated (design) pack capacity in Ampere-hours.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "util::f32_3_digits"))]
+    pub rated_capacity_ah: f32,
+    /// Nominal voltage of a single cell in Volts.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "util::f32_3_digits"))]
+    pub nominal_cell_voltage: f32,
+}
+
+impl RatedCapacity {
+    /// Creates a request frame to read the rated capacity from the BMS.
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x50);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the reply frame for a rated-capacity request.
+    pub fn reply_size() -> usize {
+        RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the rated-capacity data from a response frame.
+    ///
+    /// Both values are transmitted as big-endian `u32` in milli-units (mAh / mV).
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        validate_checksum(rx_buffer)?;
+        Ok(Self {
+            rated_capacity_ah: u32::from_be_bytes([
+                rx_buffer[4],
+                rx_buffer[5],
+                rx_buffer[6],
+                rx_buffer[7],
+            ]) as f32
+                / 1000.0,
+            nominal_cell_voltage: u32::from_be_bytes([
+                rx_buffer[8],
+                rx_buffer[9],
+                rx_buffer[10],
+                rx_buffer[11],
+            ]) as f32
+                / 1000.0,
+        })
+    }
+}
+
+/// Battery information: production date, operating mode, type and auto-sleep
+/// (command `0x53`).
+///
+/// The production date is the well-corroborated part (dbus-serialbattery uses it
+/// to build its hardware string). `operation_mode` / `battery_type` /
+/// `auto_sleep_minutes` are exposed as raw values pending on-device confirmation
+/// of their enumerations, so no meaning is asserted on them here.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct BatteryInfo {
+    /// Raw operating-mode byte (enumeration unverified).
+    pub operation_mode: u8,
+    /// Raw battery-type / chemistry byte (enumeration unverified).
+    pub battery_type: u8,
+    /// Production year (full year, e.g. `2024`).
+    pub production_year: u16,
+    /// Production month (1-12).
+    pub production_month: u8,
+    /// Production day (1-31).
+    pub production_day: u8,
+    /// Automatic sleep timeout in minutes (×60 for seconds; unverified).
+    pub auto_sleep_minutes: u8,
+}
+
+impl BatteryInfo {
+    /// Creates a request frame to read the battery info from the BMS.
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x53);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the reply frame for a battery-info request.
+    pub fn reply_size() -> usize {
+        RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the battery-info data from a response frame.
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        validate_checksum(rx_buffer)?;
+        Ok(Self {
+            operation_mode: rx_buffer[4],
+            battery_type: rx_buffer[5],
+            production_year: rx_buffer[6] as u16 + 2000,
+            production_month: rx_buffer[7],
+            production_day: rx_buffer[8],
+            auto_sleep_minutes: rx_buffer[9],
+        })
+    }
+}
+
+/// Battery code / serial string (command `0x57`).
+///
+/// The BMS returns the code across a fixed set of 5 frames, 7 ASCII chars each.
+/// Dereferences to `&str`.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct BatteryCode(String);
+
+impl BatteryCode {
+    /// Number of frames the battery-code reply always spans.
+    const N_FRAMES: usize = 5;
+
+    /// Creates a request frame to read the battery code from the BMS.
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x57);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the (fixed 5-frame) reply.
+    pub fn reply_size() -> usize {
+        Self::N_FRAMES * RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the battery code from the concatenated 5-frame response.
+    ///
+    /// Frame ordering is validated leniently — a mismatch is logged, not fatal —
+    /// because the code is a cosmetic identifier and the frame-index base differs
+    /// between Daly variants. NUL padding is replaced with spaces and collapsed.
+    ///
+    /// This is a low-level function. Users might prefer client methods.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        let mut bytes = Vec::with_capacity(Self::N_FRAMES * 7);
+        for n_frame in 1..=Self::N_FRAMES {
+            let part =
+                &rx_buffer[((n_frame - 1) * RX_BUFFER_LENGTH)..(n_frame * RX_BUFFER_LENGTH)];
+            validate_checksum(part)?;
+            if n_frame != usize::from(part[4]) {
+                log::warn!(
+                    "Battery-code frame out of order - expected={} received={}",
+                    n_frame,
+                    part[4]
+                );
+            }
+            bytes.extend_from_slice(&part[5..12]);
+        }
+        let code = String::from_utf8_lossy(&bytes)
+            .replace('\0', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(Self(code))
+    }
+}
+
+impl std::ops::Deref for BatteryCode {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Represents various error codes and alarm states reported by the BMS.
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -1872,5 +2048,105 @@ mod tests {
             0xA5, 0x40, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xED,
         ];
         assert_eq!(BmsReset::request(Address::Host), expected_frame);
+    }
+
+    #[test]
+    fn test_rated_capacity_request() {
+        // CMD = 0x50; CRC = 0xA5+0x40+0x50+0x08 = 317 = 0x013D => 0x3D
+        let expected_frame: [u8; 13] = [
+            0xA5, 0x40, 0x50, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3D,
+        ];
+        assert_eq!(RatedCapacity::request(Address::Host), expected_frame);
+    }
+
+    #[test]
+    fn test_rated_capacity_decode_valid() {
+        // rated capacity = 100.000 Ah (100000 mAh = 0x000186A0),
+        // nominal cell voltage = 3.200 V (3200 mV = 0x00000C80).
+        // CRC: 0xA5+0x40+0x50+0x08+0x00+0x01+0x86+0xA0+0x00+0x00+0x0C+0x80 = 752 = 0x02F0 => 0xF0
+        let bytes: [u8; 13] = [
+            0xA5, 0x40, 0x50, 0x08, 0x00, 0x01, 0x86, 0xA0, 0x00, 0x00, 0x0C, 0x80, 0xF0,
+        ];
+        match RatedCapacity::decode(&bytes) {
+            Ok(decoded) => {
+                assert_eq!(decoded.rated_capacity_ah, 100.0);
+                assert_eq!(decoded.nominal_cell_voltage, 3.2);
+            }
+            Err(e) => panic!("Decoding failed: {:?}", e),
+        }
+    }
+
+    #[test]
+    fn test_battery_info_request() {
+        // CMD = 0x53; CRC = 0xA5+0x40+0x53+0x08 = 320 = 0x0140 => 0x40
+        let expected_frame: [u8; 13] = [
+            0xA5, 0x40, 0x53, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+        ];
+        assert_eq!(BatteryInfo::request(Address::Host), expected_frame);
+    }
+
+    #[test]
+    fn test_battery_info_decode_valid() {
+        // mode = 0, type = 0, production 2024-06-15 (year 0x18=24 (+2000), month 0x06, day 0x0F),
+        // auto sleep = 30 min (0x1E).
+        // CRC: 0xA5+0x40+0x53+0x08+0x00+0x00+0x18+0x06+0x0F+0x1E+0x00+0x00 = 395 = 0x018B => 0x8B
+        let bytes: [u8; 13] = [
+            0xA5, 0x40, 0x53, 0x08, 0x00, 0x00, 0x18, 0x06, 0x0F, 0x1E, 0x00, 0x00, 0x8B,
+        ];
+        match BatteryInfo::decode(&bytes) {
+            Ok(decoded) => {
+                assert_eq!(decoded.production_year, 2024);
+                assert_eq!(decoded.production_month, 6);
+                assert_eq!(decoded.production_day, 15);
+                assert_eq!(decoded.auto_sleep_minutes, 30);
+                assert_eq!(decoded.operation_mode, 0);
+                assert_eq!(decoded.battery_type, 0);
+            }
+            Err(e) => panic!("Decoding failed: {:?}", e),
+        }
+    }
+
+    #[test]
+    fn test_battery_code_request() {
+        // CMD = 0x57; CRC = 0xA5+0x40+0x57+0x08 = 324 = 0x0144 => 0x44
+        let expected_frame: [u8; 13] = [
+            0xA5, 0x40, 0x57, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44,
+        ];
+        assert_eq!(BatteryCode::request(Address::Host), expected_frame);
+    }
+
+    #[test]
+    fn test_battery_code_decode_valid() {
+        // 5 frames, 1-based index, 7 ASCII chars each; trailing NULs trimmed.
+        // Code: "DL240601ABCD1234567890XYZ98765432".
+        let bytes: [u8; 65] = [
+            0xA5, 0x40, 0x57, 0x08, 0x01, 0x44, 0x4C, 0x32, 0x34, 0x30, 0x36, 0x30, 0xD1,
+            0xA5, 0x40, 0x57, 0x08, 0x02, 0x31, 0x41, 0x42, 0x43, 0x44, 0x31, 0x32, 0xE4,
+            0xA5, 0x40, 0x57, 0x08, 0x03, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0xC1,
+            0xA5, 0x40, 0x57, 0x08, 0x04, 0x30, 0x58, 0x59, 0x5A, 0x39, 0x38, 0x37, 0x2B,
+            0xA5, 0x40, 0x57, 0x08, 0x05, 0x36, 0x35, 0x34, 0x33, 0x32, 0x00, 0x00, 0x4D,
+        ];
+        match BatteryCode::decode(&bytes) {
+            Ok(decoded) => assert_eq!(&*decoded, "DL240601ABCD1234567890XYZ98765432"),
+            Err(e) => panic!("Decoding failed: {:?}", e),
+        }
+    }
+
+    #[test]
+    fn test_battery_code_decode_tolerates_wrong_frame_index() {
+        // First frame's index byte forged to 0x05 (instead of 1) with a matching
+        // CRC (0xD1 + 4 = 0xD5). Decode must warn-not-fail and still yield the
+        // string in buffer order — the index base differs between Daly variants.
+        let bytes: [u8; 65] = [
+            0xA5, 0x40, 0x57, 0x08, 0x05, 0x44, 0x4C, 0x32, 0x34, 0x30, 0x36, 0x30, 0xD5,
+            0xA5, 0x40, 0x57, 0x08, 0x02, 0x31, 0x41, 0x42, 0x43, 0x44, 0x31, 0x32, 0xE4,
+            0xA5, 0x40, 0x57, 0x08, 0x03, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0xC1,
+            0xA5, 0x40, 0x57, 0x08, 0x04, 0x30, 0x58, 0x59, 0x5A, 0x39, 0x38, 0x37, 0x2B,
+            0xA5, 0x40, 0x57, 0x08, 0x05, 0x36, 0x35, 0x34, 0x33, 0x32, 0x00, 0x00, 0x4D,
+        ];
+        match BatteryCode::decode(&bytes) {
+            Ok(decoded) => assert_eq!(&*decoded, "DL240601ABCD1234567890XYZ98765432"),
+            Err(e) => panic!("Decoding should tolerate index mismatch: {:?}", e),
+        }
     }
 }

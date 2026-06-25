@@ -442,6 +442,61 @@ impl DalyBMS {
         )
     }
 
+    /// Retrieves the rated (design) capacity and nominal cell voltage.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `RatedCapacity` data or an `Error`.
+    pub fn get_rated_capacity(&mut self) -> Result<RatedCapacity> {
+        log::trace!("get rated capacity");
+        self.request_with_retry(
+            &RatedCapacity::request(Address::Host),
+            RatedCapacity::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(RatedCapacity::decode(
+                    &bms.send_and_receive(tx_buffer, reply_size)?,
+                )?)
+            },
+        )
+    }
+
+    /// Retrieves battery info: production date plus raw operating-mode, type and
+    /// auto-sleep bytes.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `BatteryInfo` data or an `Error`.
+    pub fn get_battery_info(&mut self) -> Result<BatteryInfo> {
+        log::trace!("get battery info");
+        self.request_with_retry(
+            &BatteryInfo::request(Address::Host),
+            BatteryInfo::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(BatteryInfo::decode(
+                    &bms.send_and_receive(tx_buffer, reply_size)?,
+                )?)
+            },
+        )
+    }
+
+    /// Retrieves the battery code / serial string (fixed 5-frame reply).
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `BatteryCode` (dereferences to `&str`) or an `Error`.
+    pub fn get_battery_code(&mut self) -> Result<BatteryCode> {
+        log::trace!("get battery code");
+        self.request_with_retry(
+            &BatteryCode::request(Address::Host),
+            BatteryCode::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(BatteryCode::decode(
+                    &bms.send_and_receive(tx_buffer, reply_size)?,
+                )?)
+            },
+        )
+    }
+
     /// Enables or disables the discharging MOSFET.
     ///
     /// # Arguments

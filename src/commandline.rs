@@ -31,6 +31,12 @@ pub enum CliCommands {
     Balancing,
     /// Show current BMS error codes
     Errors,
+    /// Show rated (design) capacity and nominal cell voltage
+    RatedCapacity,
+    /// Show battery info: production date plus raw mode/type/auto-sleep bytes
+    BatteryInfo,
+    /// Show the battery code / serial string
+    BatteryCode,
     /// Show all available BMS information by running most read commands
     All,
     /// Set State of Charge (SOC) in percent

@@ -18,6 +18,9 @@ enum FetchedData {
     CellTemperatures(Vec<i32>),
     Balancing(Vec<bool>),
     Errors(Vec<protocol::ErrorCode>),
+    RatedCapacity(protocol::RatedCapacity),
+    BatteryInfo(protocol::BatteryInfo),
+    BatteryCode(protocol::BatteryCode),
 }
 
 impl FetchedData {
@@ -32,6 +35,9 @@ impl FetchedData {
             FetchedData::CellTemperatures(s) => serde_json::to_value(s).map_err(Into::into),
             FetchedData::Balancing(s) => serde_json::to_value(s).map_err(Into::into),
             FetchedData::Errors(s) => serde_json::to_value(s).map_err(Into::into),
+            FetchedData::RatedCapacity(s) => serde_json::to_value(s).map_err(Into::into),
+            FetchedData::BatteryInfo(s) => serde_json::to_value(s).map_err(Into::into),
+            FetchedData::BatteryCode(s) => serde_json::to_value(&s.to_string()).map_err(Into::into),
         }
     }
 
@@ -46,6 +52,9 @@ impl FetchedData {
             FetchedData::CellTemperatures(s) => format!("{s:?}"),
             FetchedData::Balancing(s) => format!("{s:?}"),
             FetchedData::Errors(s) => format!("{s:?}"),
+            FetchedData::RatedCapacity(s) => format!("{s:?}"),
+            FetchedData::BatteryInfo(s) => format!("{s:?}"),
+            FetchedData::BatteryCode(s) => format!("{s:?}"),
         }
     }
 }
@@ -129,6 +138,27 @@ fn get_metrics<'a>() -> HashMap<&'a str, Metric<'a>> {
         "errors",
         Metric {
             fetch: Box::new(|bms| Ok(bms.get_errors().map(FetchedData::Errors)?)),
+            dependencies: &[],
+        },
+    );
+    metrics.insert(
+        "rated-capacity",
+        Metric {
+            fetch: Box::new(|bms| Ok(bms.get_rated_capacity().map(FetchedData::RatedCapacity)?)),
+            dependencies: &[],
+        },
+    );
+    metrics.insert(
+        "battery-info",
+        Metric {
+            fetch: Box::new(|bms| Ok(bms.get_battery_info().map(FetchedData::BatteryInfo)?)),
+            dependencies: &[],
+        },
+    );
+    metrics.insert(
+        "battery-code",
+        Metric {
+            fetch: Box::new(|bms| Ok(bms.get_battery_code().map(FetchedData::BatteryCode)?)),
             dependencies: &[],
         },
     );

@@ -466,6 +466,52 @@ impl DalyBMS {
         )
     }
 
+    /// Asynchronously retrieves the rated (design) capacity and nominal cell voltage.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `RatedCapacity` data or an `Error`.
+    pub async fn get_rated_capacity(&mut self) -> Result<RatedCapacity> {
+        log::trace!("get rated capacity");
+        request_with_retry!(
+            self,
+            RatedCapacity,
+            &RatedCapacity::request(Address::Host),
+            RatedCapacity::reply_size()
+        )
+    }
+
+    /// Asynchronously retrieves battery info: production date plus raw
+    /// operating-mode, type and auto-sleep bytes.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `BatteryInfo` data or an `Error`.
+    pub async fn get_battery_info(&mut self) -> Result<BatteryInfo> {
+        log::trace!("get battery info");
+        request_with_retry!(
+            self,
+            BatteryInfo,
+            &BatteryInfo::request(Address::Host),
+            BatteryInfo::reply_size()
+        )
+    }
+
+    /// Asynchronously retrieves the battery code / serial string (fixed 5-frame reply).
+    ///
+    /// # Returns
+    ///
+    /// A `Result` containing the `BatteryCode` (dereferences to `&str`) or an `Error`.
+    pub async fn get_battery_code(&mut self) -> Result<BatteryCode> {
+        log::trace!("get battery code");
+        request_with_retry!(
+            self,
+            BatteryCode,
+            &BatteryCode::request(Address::Host),
+            BatteryCode::reply_size()
+        )
+    }
+
     /// Asynchronously enables or disables the discharging MOSFET.
     ///
     /// # Arguments

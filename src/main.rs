@@ -106,6 +106,18 @@ fn main() -> Result<()> {
         commandline::CliCommands::Errors => print_info("Errors", || {
             bms.get_errors().with_context(|| "Cannot get errors")
         })?,
+        commandline::CliCommands::RatedCapacity => print_info("Rated capacity", || {
+            bms.get_rated_capacity()
+                .with_context(|| "Cannot get rated capacity")
+        })?,
+        commandline::CliCommands::BatteryInfo => print_info("Battery info", || {
+            bms.get_battery_info()
+                .with_context(|| "Cannot get battery info")
+        })?,
+        commandline::CliCommands::BatteryCode => print_info("Battery code", || {
+            bms.get_battery_code()
+                .with_context(|| "Cannot get battery code")
+        })?,
         commandline::CliCommands::All => {
             print_info("Status", || {
                 bms.get_status().with_context(|| "Cannot get status")
@@ -137,6 +149,18 @@ fn main() -> Result<()> {
             })?;
             print_info("Errors", || {
                 bms.get_errors().with_context(|| "Cannot get errors")
+            })?;
+            print_info("Rated capacity", || {
+                bms.get_rated_capacity()
+                    .with_context(|| "Cannot get rated capacity")
+            })?;
+            print_info("Battery info", || {
+                bms.get_battery_info()
+                    .with_context(|| "Cannot get battery info")
+            })?;
+            print_info("Battery code", || {
+                bms.get_battery_code()
+                    .with_context(|| "Cannot get battery code")
             })?;
             print_info("SOC", || bms.get_soc().with_context(|| "Cannot get SOC"))?;
         }
