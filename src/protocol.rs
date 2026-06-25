@@ -441,7 +441,10 @@ impl MosfetStatus {
             0 => MosfetMode::Stationary,
             1 => MosfetMode::Charging,
             2 => MosfetMode::Discharging,
-            _ => unreachable!(),
+            // A checksum-valid frame can still carry an out-of-range mode byte
+            // (line noise that happens to sum correctly). Fail as a normal read
+            // error so the caller reconnects, rather than panicking the task.
+            _ => return Err(Error::MalformedData),
         };
         Ok(Self {
             mode,

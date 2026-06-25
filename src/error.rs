@@ -12,4 +12,9 @@ pub enum Error {
     /// Error indicating that a frame was received out of order.
     #[error("Frame out of order")]
     FrameNoError,
+
+    /// Error indicating a field value outside its valid range — a frame that
+    /// passed the checksum but carries data the protocol cannot represent.
+    #[error("Malformed frame data")]
+    MalformedData,
 }
