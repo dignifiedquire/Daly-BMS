@@ -180,6 +180,24 @@ impl DalyBMS {
         })
     }
 
+    /// Build a client from an already-opened [`tokio_serial::SerialStream`].
+    ///
+    /// Use this when the port is opened elsewhere — e.g. one end of
+    /// [`tokio_serial::SerialStream::pair`] for an in-process simulator/test, or
+    /// a port configured with non-default settings. The stream is used as-is
+    /// (no baud/flow reconfiguration), which also makes it usable with
+    /// pseudo-terminals, where `open()`-by-path would fail on the baud ioctl.
+    pub fn from_stream(serial: tokio_serial::SerialStream) -> Self {
+        Self {
+            serial,
+            last_execution: Instant::now(),
+            delay: MINIMUM_DELAY,
+            io_timeout: Duration::from_secs(5),
+            status: None,
+            retries: 3,
+        }
+    }
+
     /// sets the number of retries for a failed send_bytes operation
     pub fn set_retry(&mut self, n_retries: u8) {
         self.retries = n_retries;
