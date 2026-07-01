@@ -500,6 +500,9 @@ pub struct Status {
     pub states: IOState,
     /// Number of charge/discharge cycles.
     pub cycles: u16,
+    /// MOSFET/board temperature (°C), when the BMS reports it in byte 7 of the
+    /// 0x94 frame. Raw 0 = not reported; otherwise offset -40 like the cell temps.
+    pub mosfet_temperature: Option<i8>,
 }
 
 impl Status {
@@ -555,6 +558,7 @@ impl Status {
                 do4: read_bit!(rx_buffer[8], 7),
             },
             cycles: u16::from_be_bytes([rx_buffer[9], rx_buffer[10]]),
+            mosfet_temperature: (rx_buffer[11] != 0).then(|| ((rx_buffer[11] as i16) - 40) as i8),
         })
     }
 }
@@ -1505,6 +1509,7 @@ mod tests {
                 do4: true,  // bit 7 of 0xAA
             },
             cycles: 1234,
+            mosfet_temperature: None,
         };
         match Status::decode(&bytes) {
             Ok(decoded) => {
@@ -1556,6 +1561,17 @@ mod tests {
             }
             Err(e) => panic!("Decoding failed: {:?}", e),
         }
+    }
+
+    #[test]
+    fn test_status_decode_reads_mosfet_temperature() {
+        // Byte 7 (rx_buffer[11]) = 0x4D -> MOSFET temp 77 - 40 = 37 C.
+        // CRC: 790 (base) - 0x00 + 0x4D = 867 = 0x0363 -> 0x63.
+        let bytes: [u8; 13] = [
+            0xA5, 0x40, 0x94, 0x08, 0x10, 0x04, 0x01, 0x00, 0xAA, 0x04, 0xD2, 0x4D, 0x63,
+        ];
+        let s = Status::decode(&bytes).expect("decode");
+        assert_eq!(s.mosfet_temperature, Some(37));
     }
 
     #[test]

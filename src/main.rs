@@ -208,6 +208,7 @@ mod tests {
                 do4: false,
             },
             cycles: 123,
+            mosfet_temperature: None,
         }
     }
 
