@@ -155,22 +155,65 @@ impl DalyBMS {
         Ok(())
     }
 
-    /// Private helper to receive a specified number of bytes from the serial port.
-    fn receive_bytes(&mut self, size: usize) -> Result<Vec<u8>> {
-        let mut rx_buffer = vec![0; size];
+    /// Reads exactly one 13-byte frame, first resyncing to the `0xA5` start byte
+    /// (dropping any bytes before it). Resyncing per frame means a preceding
+    /// stray/late frame can't leave us reading from a mid-frame offset.
+    fn receive_one_frame(&mut self) -> Result<[u8; RX_BUFFER_LENGTH]> {
+        let mut byte = [0u8; 1];
+        loop {
+            self.serial.read_exact(&mut byte)?;
+            if byte[0] == START_BYTE {
+                break;
+            }
+        }
+        let mut frame = [0u8; RX_BUFFER_LENGTH];
+        frame[0] = START_BYTE;
+        self.serial.read_exact(&mut frame[1..])?;
+        log::trace!("frame: {frame:02X?}");
+        Ok(frame)
+    }
 
-        log::trace!("read {size} bytes");
-        self.serial.read_exact(&mut rx_buffer)?;
-
+    /// Receives `reply_size` bytes (a whole number of 13-byte frames) of the
+    /// BMS's reply to the command we just sent, frame by frame.
+    ///
+    /// Some Daly units carry an on-board Bluetooth/UART module that polls the BMS
+    /// over the *same* internal serial bus; its request frames (`A5 40 ..`) and
+    /// the BMS's answers to *them* (`A5 01 <other-cmd> ..`) leak onto our port
+    /// and, read blindly, get mis-decoded as our reply. So we keep only genuine
+    /// BMS replies to the command we asked for (see [`is_reply_for`]) and skip
+    /// everything else. Per-frame checksum is validated downstream in each
+    /// `decode`.
+    fn receive_frames(&mut self, expected_cmd: u8, reply_size: usize) -> Result<Vec<u8>> {
+        let n_frames = reply_size / RX_BUFFER_LENGTH;
+        let mut out = Vec::with_capacity(reply_size);
+        // Bound the resync so a line flooded with foreign frames fails the read
+        // (→ retry/reconnect) instead of spinning forever.
+        let mut skip_budget = (n_frames + 1) * MAX_STRAY_FRAMES_PER_FRAME;
+        while out.len() < n_frames * RX_BUFFER_LENGTH {
+            let frame = self.receive_one_frame()?;
+            if is_reply_for(&frame, expected_cmd) {
+                out.extend_from_slice(&frame);
+            } else {
+                log::trace!(
+                    "skip stray frame addr=0x{:02X} cmd=0x{:02X} (want addr=0x{BMS_ADDRESS:02X} cmd=0x{expected_cmd:02X})",
+                    frame[ADDRESS_INDEX],
+                    frame[COMMAND_INDEX]
+                );
+                skip_budget = skip_budget
+                    .checked_sub(1)
+                    .ok_or(Error::DalyError(crate::Error::FrameNoError))?;
+            }
+        }
         self.last_execution = Instant::now(); // Update last execution time after successful read
-
-        log::trace!("receive bytes: {rx_buffer:02X?}");
-        Ok(rx_buffer)
+        Ok(out)
     }
 
     fn send_and_receive(&mut self, tx_buffer: &[u8], reply_size: usize) -> Result<Vec<u8>> {
         self.send_bytes(tx_buffer)?;
-        self.receive_bytes(reply_size)
+        // The command we asked for — everything not addressed from the BMS for
+        // this command (stray BT-module traffic on the shared bus) is skipped.
+        let expected_cmd = tx_buffer[COMMAND_INDEX];
+        self.receive_frames(expected_cmd, reply_size)
     }
 
     /// Sets the timeout for serial port I/O operations.

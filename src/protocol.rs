@@ -85,11 +85,38 @@ pub const MINIMUM_DELAY: std::time::Duration = std::time::Duration::from_millis(
 /// The required length of a request sent to the BMS.
 const TX_BUFFER_LENGTH: usize = 13;
 /// The expected length of a standard response from the BMS.
-const RX_BUFFER_LENGTH: usize = 13;
+pub(crate) const RX_BUFFER_LENGTH: usize = 13;
 /// The start byte that begins every command.
-const START_BYTE: u8 = 0xa5;
+pub(crate) const START_BYTE: u8 = 0xa5;
 /// The length of the data payload in a standard command.
 const DATA_LENGTH: u8 = 0x08;
+/// Byte index of the address field within a frame.
+pub(crate) const ADDRESS_INDEX: usize = 1;
+/// Byte index of the command field within a frame.
+pub(crate) const COMMAND_INDEX: usize = 2;
+/// Address the BMS puts in its own replies (`A5 01 ..`). Host requests use
+/// [`Address::Host`]; frames from anything else on the bus — e.g. the request
+/// frames a Daly's on-board Bluetooth/UART module injects on the shared line —
+/// carry a different address and must not be read as our reply.
+pub(crate) const BMS_ADDRESS: u8 = 0x01;
+
+/// Upper bound on stray/foreign frames tolerated while resyncing to one reply,
+/// per expected frame. A bus flooded with another module's traffic fails the
+/// read (→ retry/reconnect) instead of looping forever.
+pub(crate) const MAX_STRAY_FRAMES_PER_FRAME: usize = 16;
+
+/// Whether `frame` is the BMS's own reply to the command we sent
+/// (`expected_cmd`), as opposed to foreign traffic on a shared serial bus — the
+/// request frames a Daly's on-board Bluetooth/UART module injects (`A5 40 ..`),
+/// or the BMS's answers to *those* for some other command (`A5 01 <other> ..`).
+/// `frame` is a full frame the caller has already synced to the `0xA5` start
+/// byte; only the address and command bytes are inspected (the checksum is
+/// validated later by the relevant `decode`).
+pub(crate) fn is_reply_for(frame: &[u8], expected_cmd: u8) -> bool {
+    frame.len() > COMMAND_INDEX
+        && frame[ADDRESS_INDEX] == BMS_ADDRESS
+        && frame[COMMAND_INDEX] == expected_cmd
+}
 
 /// Creates the basic structure of a request frame.
 ///
@@ -1430,6 +1457,23 @@ impl BmsReset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_reply_for_accepts_only_bms_reply_to_our_command() {
+        // Genuine BMS SOC reply (addr 0x01, cmd 0x90) — the frame we asked for.
+        let soc_reply = [0xA5, 0x01, 0x90, 0x08, 0x01, 0x0D, 0, 0, 0x75, 0x11, 0x03, 0xE2, 0xB7];
+        assert!(is_reply_for(&soc_reply, 0x90));
+        // Stray request from the on-board BT/UART module on the shared bus (host
+        // address 0x40) — must be skipped even though it's well-formed.
+        let stray_bt = [0xA5, 0x40, 0x97, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0x84];
+        assert!(!is_reply_for(&stray_bt, 0x90));
+        // The BMS answering the BT module's request for a DIFFERENT command
+        // (addr 0x01 but cmd 0x91) — right address, wrong command, so not ours.
+        let other_reply = [0xA5, 0x01, 0x91, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0x9E];
+        assert!(!is_reply_for(&other_reply, 0x90));
+        // A buffer too short to even carry a command byte is never our reply.
+        assert!(!is_reply_for(&[0xA5, 0x01], 0x90));
+    }
 
     // Helper function to calculate checksum for test data
     fn calculate_test_checksum(data: &[u8]) -> u8 {
