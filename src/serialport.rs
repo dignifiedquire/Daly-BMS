@@ -540,6 +540,66 @@ impl DalyBMS {
         )
     }
 
+    /// Retrieves the lifetime accumulated charge/discharge Ah (`0x52`).
+    pub fn get_battery_stat(&mut self) -> Result<BatteryStat> {
+        log::trace!("get battery stat");
+        self.request_with_retry(
+            &BatteryStat::request(Address::Host),
+            BatteryStat::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(BatteryStat::decode(&bms.send_and_receive(tx_buffer, reply_size)?)?)
+            },
+        )
+    }
+
+    /// Retrieves the BMS config: board / cell / NTC counts (`0x51`).
+    pub fn get_bms_config(&mut self) -> Result<BmsConfig> {
+        log::trace!("get bms config");
+        self.request_with_retry(
+            &BmsConfig::request(Address::Host),
+            BmsConfig::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(BmsConfig::decode(&bms.send_and_receive(tx_buffer, reply_size)?)?)
+            },
+        )
+    }
+
+    /// Retrieves the BMS real-time clock (`0x61`).
+    pub fn get_rtc(&mut self) -> Result<Rtc> {
+        log::trace!("get rtc");
+        self.request_with_retry(
+            &Rtc::request(Address::Host),
+            Rtc::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(Rtc::decode(&bms.send_and_receive(tx_buffer, reply_size)?)?)
+            },
+        )
+    }
+
+    /// Retrieves the software/master version string (`0x62`).
+    pub fn get_software_version(&mut self) -> Result<SoftwareVersion> {
+        log::trace!("get software version");
+        self.request_with_retry(
+            &SoftwareVersion::request(Address::Host),
+            SoftwareVersion::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(SoftwareVersion::decode(&bms.send_and_receive(tx_buffer, reply_size)?)?)
+            },
+        )
+    }
+
+    /// Retrieves the hardware version string (`0x63`).
+    pub fn get_hardware_version(&mut self) -> Result<HardwareVersion> {
+        log::trace!("get hardware version");
+        self.request_with_retry(
+            &HardwareVersion::request(Address::Host),
+            HardwareVersion::reply_size(),
+            |bms, tx_buffer, reply_size| {
+                Ok(HardwareVersion::decode(&bms.send_and_receive(tx_buffer, reply_size)?)?)
+            },
+        )
+    }
+
     /// Enables or disables the discharging MOSFET.
     ///
     /// # Arguments

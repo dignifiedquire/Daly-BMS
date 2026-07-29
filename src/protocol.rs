@@ -996,6 +996,239 @@ impl std::ops::Deref for BatteryCode {
     }
 }
 
+/// Lifetime accumulated charge / discharge amp-hours (command `0x52`).
+///
+/// Running totals since the counters were last cleared, big-endian `u32` in whole
+/// amp-hours. A large asymmetry (discharge ≫ charge) is a footprint of SoC resets
+/// done while not truly full — each hands the counter phantom capacity that later
+/// leaves on the discharge side — or of a current-measurement bias; useful for
+/// diagnosing SoC drift.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct BatteryStat {
+    /// Lifetime accumulated charge (Ah).
+    pub total_charge_ah: u32,
+    /// Lifetime accumulated discharge (Ah).
+    pub total_discharge_ah: u32,
+}
+
+impl BatteryStat {
+    /// Creates a request frame to read the lifetime charge/discharge totals.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x52);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the reply frame.
+    pub fn reply_size() -> usize {
+        RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the lifetime charge/discharge totals from a response frame.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        validate_checksum(rx_buffer)?;
+        Ok(Self {
+            total_charge_ah: u32::from_be_bytes([
+                rx_buffer[4],
+                rx_buffer[5],
+                rx_buffer[6],
+                rx_buffer[7],
+            ]),
+            total_discharge_ah: u32::from_be_bytes([
+                rx_buffer[8],
+                rx_buffer[9],
+                rx_buffer[10],
+                rx_buffer[11],
+            ]),
+        })
+    }
+}
+
+/// BMS hardware configuration: board number and cell / temperature-sensor counts
+/// (command `0x51`). The Daly reports up-to-3 parallel strings (`8,0,0` / `2,0,0`
+/// for a single 8S string with 2 NTCs); `cells`/`temperature_sensors` are the first
+/// (primary) string's counts.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct BmsConfig {
+    /// Board (slave) number.
+    pub board: u8,
+    /// Number of series cells (primary string).
+    pub cells: u8,
+    /// Number of temperature sensors / NTCs (primary string).
+    pub temperature_sensors: u8,
+}
+
+impl BmsConfig {
+    /// Creates a request frame to read the BMS config.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x51);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the reply frame.
+    pub fn reply_size() -> usize {
+        RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the BMS config from a response frame.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        validate_checksum(rx_buffer)?;
+        Ok(Self {
+            board: rx_buffer[4],
+            cells: rx_buffer[5],
+            temperature_sensors: rx_buffer[8],
+        })
+    }
+}
+
+/// BMS real-time clock (command `0x61`). Each field is a raw byte value; `year` is
+/// the two-digit year plus 2000.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Rtc {
+    /// Full year (e.g. 2026).
+    pub year: u16,
+    /// Month (1-12).
+    pub month: u8,
+    /// Day (1-31).
+    pub day: u8,
+    /// Hour (0-23).
+    pub hour: u8,
+    /// Minute (0-59).
+    pub minute: u8,
+    /// Second (0-59).
+    pub second: u8,
+}
+
+impl Rtc {
+    /// Creates a request frame to read the BMS real-time clock.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x61);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the reply frame.
+    pub fn reply_size() -> usize {
+        RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the real-time clock from a response frame.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        validate_len(rx_buffer, Self::reply_size())?;
+        validate_checksum(rx_buffer)?;
+        Ok(Self {
+            year: rx_buffer[4] as u16 + 2000,
+            month: rx_buffer[5],
+            day: rx_buffer[6],
+            hour: rx_buffer[7],
+            minute: rx_buffer[8],
+            second: rx_buffer[9],
+        })
+    }
+}
+
+/// BMS software / master version string (command `0x62`), e.g. `"12_250520_BRST"`.
+/// Returned across a fixed 2 frames of 7 ASCII chars each. Dereferences to `&str`.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SoftwareVersion(String);
+
+impl SoftwareVersion {
+    /// Number of frames the reply always spans.
+    const N_FRAMES: usize = 2;
+
+    /// Creates a request frame to read the software/master version.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x62);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the (fixed 2-frame) reply.
+    pub fn reply_size() -> usize {
+        Self::N_FRAMES * RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the version string from the concatenated multi-frame response
+    /// (7 ASCII chars per frame, NUL padding trimmed). Frame ordering is lenient.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        Ok(Self(decode_ascii_frames(rx_buffer, Self::N_FRAMES)?))
+    }
+}
+
+impl std::ops::Deref for SoftwareVersion {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// BMS hardware version string (command `0x63`), e.g. `"H2.1_103E_30XF"`.
+/// Returned across a fixed 2 frames of 7 ASCII chars each. Dereferences to `&str`.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct HardwareVersion(String);
+
+impl HardwareVersion {
+    /// Number of frames the reply always spans.
+    const N_FRAMES: usize = 2;
+
+    /// Creates a request frame to read the hardware version.
+    pub fn request(address: Address) -> Vec<u8> {
+        let mut tx_buffer = create_request_header(address, 0x63);
+        calc_crc_and_set(&mut tx_buffer);
+        tx_buffer
+    }
+
+    /// Expected size of the (fixed 2-frame) reply.
+    pub fn reply_size() -> usize {
+        Self::N_FRAMES * RX_BUFFER_LENGTH
+    }
+
+    /// Decodes the version string from the concatenated multi-frame response.
+    pub fn decode(rx_buffer: &[u8]) -> std::result::Result<Self, Error> {
+        Ok(Self(decode_ascii_frames(rx_buffer, Self::N_FRAMES)?))
+    }
+}
+
+impl std::ops::Deref for HardwareVersion {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Decode `n_frames` of a multi-frame ASCII reply (7 chars each at byte 5..12),
+/// validating each frame's checksum, trimming NUL padding and collapsing whitespace.
+/// Frame ordering is checked leniently (logged, not fatal) — the frame-index base
+/// differs between Daly variants. Shared by [`SoftwareVersion`] / [`HardwareVersion`]
+/// (see also [`BatteryCode`], which predates this helper).
+fn decode_ascii_frames(rx_buffer: &[u8], n_frames: usize) -> std::result::Result<String, Error> {
+    validate_len(rx_buffer, n_frames * RX_BUFFER_LENGTH)?;
+    let mut bytes = Vec::with_capacity(n_frames * 7);
+    for n_frame in 1..=n_frames {
+        let part = &rx_buffer[((n_frame - 1) * RX_BUFFER_LENGTH)..(n_frame * RX_BUFFER_LENGTH)];
+        validate_checksum(part)?;
+        if n_frame != usize::from(part[4]) {
+            log::warn!("ASCII frame out of order - expected={} received={}", n_frame, part[4]);
+        }
+        bytes.extend_from_slice(&part[5..12]);
+    }
+    Ok(String::from_utf8_lossy(&bytes)
+        .replace('\0', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
 /// Represents various error codes and alarm states reported by the BMS.
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -1473,6 +1706,50 @@ mod tests {
         assert!(!is_reply_for(&other_reply, 0x90));
         // A buffer too short to even carry a command byte is never our reply.
         assert!(!is_reply_for(&[0xA5, 0x01], 0x90));
+    }
+
+    // The following fixtures are real frames captured off a Daly DL_HKMS_3.1.L (8S).
+
+    #[test]
+    fn battery_stat_decodes_lifetime_ah() {
+        // 0x52: charged 2119 Ah, discharged 3144 Ah (two big-endian u32).
+        let f = [0xA5, 0x01, 0x52, 0x08, 0x00, 0x00, 0x08, 0x47, 0x00, 0x00, 0x0C, 0x48, 0xA3];
+        let s = BatteryStat::decode(&f).unwrap();
+        assert_eq!(s.total_charge_ah, 2119);
+        assert_eq!(s.total_discharge_ah, 3144);
+    }
+
+    #[test]
+    fn bms_config_decodes_board_cells_ntc() {
+        // 0x51: board 1, 8 cells, 2 NTC.
+        let f = [0xA5, 0x01, 0x51, 0x08, 0x01, 0x08, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x0A];
+        let c = BmsConfig::decode(&f).unwrap();
+        assert_eq!((c.board, c.cells, c.temperature_sensors), (1, 8, 2));
+    }
+
+    #[test]
+    fn rtc_decodes_datetime() {
+        // 0x61: 2026-07-29 19:32:24.
+        let f = [0xA5, 0x01, 0x61, 0x08, 0x1A, 0x07, 0x1D, 0x13, 0x20, 0x18, 0x00, 0x00, 0x98];
+        let r = Rtc::decode(&f).unwrap();
+        assert_eq!((r.year, r.month, r.day), (2026, 7, 29));
+        assert_eq!((r.hour, r.minute, r.second), (19, 32, 24));
+    }
+
+    #[test]
+    fn version_strings_decode_from_two_frames() {
+        // 0x62 software/master version → "12_250520_BRST".
+        let sw = [
+            0xA5, 0x01, 0x62, 0x08, 0x01, 0x31, 0x32, 0x5F, 0x32, 0x35, 0x30, 0x35, 0x9F, //
+            0xA5, 0x01, 0x62, 0x08, 0x02, 0x32, 0x30, 0x5F, 0x42, 0x52, 0x53, 0x54, 0x0E,
+        ];
+        assert_eq!(&*SoftwareVersion::decode(&sw).unwrap(), "12_250520_BRST");
+        // 0x63 hardware version → "H2.1_103E_30XF".
+        let hw = [
+            0xA5, 0x01, 0x63, 0x08, 0x01, 0x48, 0x32, 0x2E, 0x31, 0x5F, 0x31, 0x30, 0xAB, //
+            0xA5, 0x01, 0x63, 0x08, 0x02, 0x33, 0x45, 0x5F, 0x33, 0x30, 0x58, 0x46, 0xEB,
+        ];
+        assert_eq!(&*HardwareVersion::decode(&hw).unwrap(), "H2.1_103E_30XF");
     }
 
     // Helper function to calculate checksum for test data

@@ -574,6 +574,56 @@ impl DalyBMS {
         )
     }
 
+    /// Asynchronously retrieves the lifetime accumulated charge/discharge Ah (`0x52`).
+    pub async fn get_battery_stat(&mut self) -> Result<BatteryStat> {
+        log::trace!("get battery stat");
+        request_with_retry!(
+            self,
+            BatteryStat,
+            &BatteryStat::request(Address::Host),
+            BatteryStat::reply_size()
+        )
+    }
+
+    /// Asynchronously retrieves the BMS config: board / cell / NTC counts (`0x51`).
+    pub async fn get_bms_config(&mut self) -> Result<BmsConfig> {
+        log::trace!("get bms config");
+        request_with_retry!(
+            self,
+            BmsConfig,
+            &BmsConfig::request(Address::Host),
+            BmsConfig::reply_size()
+        )
+    }
+
+    /// Asynchronously retrieves the BMS real-time clock (`0x61`).
+    pub async fn get_rtc(&mut self) -> Result<Rtc> {
+        log::trace!("get rtc");
+        request_with_retry!(self, Rtc, &Rtc::request(Address::Host), Rtc::reply_size())
+    }
+
+    /// Asynchronously retrieves the software/master version string (`0x62`).
+    pub async fn get_software_version(&mut self) -> Result<SoftwareVersion> {
+        log::trace!("get software version");
+        request_with_retry!(
+            self,
+            SoftwareVersion,
+            &SoftwareVersion::request(Address::Host),
+            SoftwareVersion::reply_size()
+        )
+    }
+
+    /// Asynchronously retrieves the hardware version string (`0x63`).
+    pub async fn get_hardware_version(&mut self) -> Result<HardwareVersion> {
+        log::trace!("get hardware version");
+        request_with_retry!(
+            self,
+            HardwareVersion,
+            &HardwareVersion::request(Address::Host),
+            HardwareVersion::reply_size()
+        )
+    }
+
     /// Asynchronously enables or disables the discharging MOSFET.
     ///
     /// # Arguments
